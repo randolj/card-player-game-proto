@@ -85,6 +85,29 @@ export interface Unit {
   dash: Dash | null;
   channel: Channel | null;
 
+  /** Training dummies: never move, never attack, regardless of team behaviour. */
+  frozen: boolean;
+
+  /**
+   * Which way round the obstacle in front of us (+1 / -1, 0 for none). Held for
+   * `avoidTimer` so a unit cannot swap sides every frame and vibrate in place.
+   */
+  avoidSide: number;
+  avoidTimer: number;
+  /** Short sidestep used to peel a wedged unit off whatever it is grinding. */
+  nudgeX: number;
+  nudgeY: number;
+  nudgeTimer: number;
+  /** Blocks the stuck detector from re-triggering while a sidestep is running. */
+  stuckCooldown: number;
+  /** Position sampled at the start of the current progress window. */
+  progressX: number;
+  progressY: number;
+  progressTimer: number;
+
+  /** Sprite facing, with hysteresis so a unit aiming near vertical does not flicker. */
+  faceLeft: boolean;
+
   /** Steering output for this frame, written by player input or the AI. */
   moveX: number;
   moveY: number;
@@ -202,6 +225,14 @@ export type BattleEvent =
   | 'win'
   | 'lose';
 
+/** Counters for things the player personally did — drives the tutorial and post-match stats. */
+export interface BattleTelemetry {
+  playerDeploys: number;
+  playerAttacks: number;
+  playerAbilities: number;
+  switches: number;
+}
+
 export interface BattleState {
   time: number;
   phase: Phase;
@@ -222,6 +253,7 @@ export interface BattleState {
   /** Screen-shake energy, decays. */
   shake: number;
   opponentIndex: number;
+  telemetry: BattleTelemetry;
   /** Drained by the presentation layer each frame to fire sounds. */
   events: BattleEvent[];
   /** Energy regen multiplier that ramps up late in the match. */

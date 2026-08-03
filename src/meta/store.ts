@@ -31,6 +31,8 @@ export interface SaveState {
   packsSinceLegendary: number;
   wins: number;
   losses: number;
+  /** False until the starter pack has been opened and the training battle won. */
+  introDone: boolean;
   settings: Settings;
 }
 
@@ -44,20 +46,19 @@ export const DEFAULT_SETTINGS: Settings = {
   screenShake: true,
 };
 
+/** A brand-new save owns nothing: the intro hands over the first cards. */
 function freshState(): SaveState {
-  const copies: Record<string, number> = {};
-  for (const id of STARTER_CARDS) copies[id] = (copies[id] ?? 0) + 1;
-  const deck = CARD_LIST.filter((c) => copies[c.id]).map((c) => c.id).slice(0, DECK_SIZE);
   return {
     version: SAVE_VERSION,
-    coins: 300,
-    copies,
-    deck,
+    coins: 150,
+    copies: {},
+    deck: [],
     cleared: -1,
     packsOpened: 0,
     packsSinceLegendary: 0,
     wins: 0,
     losses: 0,
+    introDone: false,
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -74,7 +75,8 @@ function sanitize(raw: unknown): SaveState {
       if (Number.isFinite(n) && n > 0) copies[id] = Math.floor(n);
     }
   }
-  // A save with nothing playable is worse than a fresh one.
+  // Nothing owned is only legitimate before the intro; otherwise the save is
+  // damaged and replaying the intro is the cleanest recovery.
   if (Object.keys(copies).length === 0) return base;
 
   const deck = Array.isArray(s.deck)
@@ -98,6 +100,8 @@ function sanitize(raw: unknown): SaveState {
     packsSinceLegendary: Number.isFinite(s.packsSinceLegendary) ? Math.floor(s.packsSinceLegendary as number) : 0,
     wins: Number.isFinite(s.wins) ? Math.floor(s.wins as number) : 0,
     losses: Number.isFinite(s.losses) ? Math.floor(s.losses as number) : 0,
+    // Saves written before the intro existed already have cards, so treat them as done.
+    introDone: s.introDone !== false,
     settings: { ...DEFAULT_SETTINGS, ...(s.settings ?? {}) },
   };
 }
@@ -236,6 +240,25 @@ class Store {
   updateSettings(patch: Partial<Settings>): void {
     this.state.settings = { ...this.state.settings, ...patch };
     this.applyAudioSettings();
+    this.commit();
+  }
+
+  // --- onboarding -----------------------------------------------------------
+
+  /** Hands over the starter cards and builds the opening deck. Idempotent. */
+  grantStarter(): string[] {
+    for (const id of STARTER_CARDS) {
+      if (!this.owns(id)) this.grant(id, 1);
+    }
+    this.state.deck = STARTER_CARDS.slice(0, DECK_SIZE);
+    this.commit();
+    return STARTER_CARDS.slice();
+  }
+
+  /** Marks the intro as finished so later launches go straight to the menu. */
+  completeIntro(reward = 0): void {
+    this.state.introDone = true;
+    if (reward) this.addCoins(reward);
     this.commit();
   }
 

@@ -15,6 +15,8 @@ export interface RenderOpts {
   armedCard: string | null;
   cursor: { x: number; y: number } | null;
   canPlace: boolean;
+  /** Keeps the deploy zone lit even with no card armed — used by the tutorial. */
+  highlightZone?: boolean;
   /** Wall-clock seconds, for animations that must keep moving while paused. */
   now: number;
   paused: boolean;
@@ -46,7 +48,7 @@ export function render(
   cam.apply(ctx);
 
   drawArena(ctx, s);
-  if (opts.armedCard) drawDeployZone(ctx, s);
+  if (opts.armedCard || opts.highlightZone) drawDeployZone(ctx, s, opts.now);
   drawObstacles(ctx, s);
 
   for (const f of s.fx) if (!f.overhead) drawFx(ctx, f);
@@ -119,15 +121,18 @@ function drawArena(ctx: CanvasRenderingContext2D, s: BattleState): void {
   ctx.strokeRect(0, 0, w, h);
 }
 
-function drawDeployZone(ctx: CanvasRenderingContext2D, s: BattleState): void {
+function drawDeployZone(ctx: CanvasRenderingContext2D, s: BattleState, now: number): void {
   const zone = deployZone(s, 0);
-  ctx.fillStyle = 'rgba(94,200,255,0.09)';
+  const pulse = 0.06 + Math.sin(now * 2.4) * 0.035;
+  ctx.fillStyle = `rgba(94,200,255,${pulse.toFixed(3)})`;
   ctx.fillRect(zone.x0, 70, zone.x1 - zone.x0, s.arena.h - 140);
   ctx.strokeStyle = 'rgba(94,200,255,0.45)';
   ctx.lineWidth = 3;
   ctx.setLineDash([12, 10]);
+  ctx.lineDashOffset = -now * 22;
   ctx.strokeRect(zone.x0, 70, zone.x1 - zone.x0, s.arena.h - 140);
   ctx.setLineDash([]);
+  ctx.lineDashOffset = 0;
 }
 
 function drawObstacles(ctx: CanvasRenderingContext2D, s: BattleState): void {
@@ -273,7 +278,7 @@ function drawUnit(ctx: CanvasRenderingContext2D, s: BattleState, u: Unit, cam: C
   ctx.globalAlpha = alpha;
   ctx.translate(drawX, drawY);
   if (!u.alive) ctx.rotate(deadT * 0.55 * (u.team === 0 ? -1 : 1));
-  if (Math.cos(u.facing) < 0) ctx.scale(-1, 1);
+  if (u.faceLeft) ctx.scale(-1, 1);
   ctx.drawImage(getSprite(u.cardId, px), -box / 2, -box * GROUND_FRACTION, box, box);
 
   if (u.flash > 0) {

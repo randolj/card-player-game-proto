@@ -10,11 +10,14 @@ export interface ResultParams {
   reward: number;
   firstClear: boolean;
   reason: 'core' | 'time';
+  /** Set by the training battle, which ends the intro either way. */
+  tutorial?: boolean;
   /** Core health fractions at the end, for the summary line. */
   cores: [number, number];
 }
 
 export function createResultsScreen(params: ResultParams): Screen {
+  if (params.tutorial) return tutorialResults(params);
   const opp = opponentAt(params.opponentIndex);
   const won = params.winner === 0;
   const draw = params.winner === null;
@@ -66,6 +69,51 @@ export function createResultsScreen(params: ResultParams): Screen {
     ),
   );
 
+  return { el };
+}
+
+/** The intro's send-off: no ladder progress, just a nudge toward what to do next. */
+function tutorialResults(params: ResultParams): Screen {
+  const won = params.winner === 0;
+  const el = h(
+    'div',
+    { class: 'screen results is-win' },
+    h(
+      'div',
+      { class: 'results__card panel' },
+      h('div', { class: 'results__art', style: { backgroundImage: `url(${getCardArtUrl('goblin', 260)})` } }),
+      h('h1', { class: 'results__headline', text: won ? 'Training complete' : 'Close enough' }),
+      h('p', {
+        class: 'results__sub',
+        text: won
+          ? 'Vex has had enough. You know the controls — deploy, drive, switch, repeat.'
+          : 'Vex got the better of that one, but the drill is done. The rest you learn on the ladder.',
+      }),
+      h(
+        'ul',
+        { class: 'results__recap' },
+        ...[
+          'Deploy from your hand into your own half — every card costs energy.',
+          'You drive one troop at a time; Tab hops to the next.',
+          'The rest fight on their own. Change that in Settings if you would rather they hold ground.',
+        ].map((t) => h('li', { text: t })),
+      ),
+      h(
+        'div',
+        { class: 'results__reward' },
+        h('span', { class: 'coins__icon', text: '◆' }),
+        h('b', { text: `+${params.reward}` }),
+        h('span', { class: 'results__first', text: 'Enough for a pack' }),
+      ),
+      h(
+        'div',
+        { class: 'results__actions' },
+        button('Fight Grubfang', () => navigate('battle', { opponentIndex: 0 }), 'btn btn--primary'),
+        button('Open a pack', () => navigate('packs'), 'btn'),
+        button('Home', () => navigate('home'), 'btn btn--ghost'),
+      ),
+    ),
+  );
   return { el };
 }
 

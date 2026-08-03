@@ -4,7 +4,7 @@ import { ABILITY_INFO, getCard } from '../data/cards';
 import type { Opponent } from '../data/opponents';
 import { levelMultiplier } from '../data/rarity';
 import { resolveDashHits, useAbility } from './abilities';
-import { commanderDecision, commanderThinkDelay, unitAiIntent } from './ai';
+import { commanderDecision, commanderThinkDelay, DETOUR_TIME, unitAiIntent } from './ai';
 import {
   addFx,
   addStatus,
@@ -47,6 +47,13 @@ const DEPLOY_MARGIN = 70;
 const DEPLOY_SHARE = 0.44;
 /** Seconds a corpse lingers before it is removed from the array. */
 const CORPSE_TIME = 0.65;
+/** How often a unit checks whether it is actually getting anywhere. */
+const PROGRESS_WINDOW = 0.5;
+/**
+ * Fraction of the distance a unit should have covered in a progress window
+ * before we call it jammed. Generous, because crowds legitimately slow units.
+ */
+const PROGRESS_RATIO = 0.32;
 
 export interface ControlFrame {
   moveX: number;
@@ -74,6 +81,12 @@ export interface BattleOptions {
   opponentIndex: number;
   settings: BattleSettings;
   seed?: number;
+  /** Overrides the match clock — the training battle has no time pressure. */
+  duration?: number;
+  /** Deals your hand in a fixed cheapest-first order instead of shuffling. */
+  orderedHand?: boolean;
+  /** The enemy commander banks energy but never deploys until released. */
+  holdEnemyCommander?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -117,13 +130,14 @@ function makeCommander(
   aggression: number,
   regenRate: number,
   rng: Rng,
+  ordered = false,
 ): Commander {
   return {
     team,
     isPlayer,
     deck: deck.slice(),
     levels,
-    queue: rng.shuffle(deck),
+    queue: ordered ? deck.slice().sort((a, b) => getCard(a).cost - getCard(b).cost) : rng.shuffle(deck),
     energy: START_ENERGY,
     maxEnergy: MAX_ENERGY,
     regen: BASE_REGEN * regenRate,
@@ -138,11 +152,11 @@ export function createBattle(o: BattleOptions): BattleState {
   const enemyLevels: Record<string, number> = {};
   for (const id of o.opponent.deck) enemyLevels[id] = 1;
 
-  return {
+  const state: BattleState = {
     time: 0,
     phase: 'countdown',
     countdown: 2.4,
-    duration: MATCH_DURATION,
+    duration: o.duration ?? MATCH_DURATION,
     arena: { w: ARENA_W, h: ARENA_H },
     obstacles: makeObstacles(),
     units: [],
@@ -150,7 +164,7 @@ export function createBattle(o: BattleOptions): BattleState {
     fx: [],
     cores: [makeCore(0, 3200), makeCore(1, o.opponent.coreHp)],
     commanders: [
-      makeCommander(0, true, o.playerDeck, o.playerLevels, 1, 0.5, 1, rng),
+      makeCommander(0, true, o.playerDeck, o.playerLevels, 1, 0.5, 1, rng, o.orderedHand),
       makeCommander(1, false, o.opponent.deck, enemyLevels, o.opponent.skill, o.opponent.aggression, o.opponent.energyRate, rng),
     ],
     controlledId: null,
@@ -160,9 +174,22 @@ export function createBattle(o: BattleOptions): BattleState {
     settings: o.settings,
     shake: 0,
     opponentIndex: o.opponentIndex,
+    telemetry: { playerDeploys: 0, playerAttacks: 0, playerAbilities: 0, switches: 0 },
     events: [],
     regenRamp: 1,
   };
+  if (o.holdEnemyCommander) state.commanders[1].playTimer = Infinity;
+  return state;
+}
+
+/** Lets the trainer start deploying once the drill is finished. */
+export function releaseCommander(s: BattleState, team: Team): void {
+  s.commanders[team].playTimer = 0.6;
+}
+
+/** Unfreezes every training dummy so the sparring match can begin for real. */
+export function thawAll(s: BattleState): void {
+  for (const u of s.units) u.frozen = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -208,6 +235,17 @@ export function spawnUnit(s: BattleState, team: Team, cardId: string, level: num
     controlGlow: 0,
     dash: null,
     channel: null,
+    frozen: false,
+    avoidSide: 0,
+    avoidTimer: 0,
+    nudgeX: 0,
+    nudgeY: 0,
+    nudgeTimer: 0,
+    stuckCooldown: 0,
+    progressX: x,
+    progressY: y,
+    progressTimer: PROGRESS_WINDOW,
+    faceLeft: team === 1,
     moveX: 0,
     moveY: 0,
   };
@@ -279,6 +317,7 @@ export function deployCard(
   c.queue.push(cardId);
 
   const unit = spawnUnit(s, team, cardId, c.levels[cardId] ?? 1, x, y);
+  if (team === 0) s.telemetry.playerDeploys++;
   pushEvent(s, 'deploy');
   if (team === 0 && s.settings.autoControlOnDeploy) setControl(s, unit.id);
   return { ok: true, unit };
@@ -320,6 +359,7 @@ export function switchControl(s: BattleState, dir: 1 | -1): boolean {
   const next = current < 0 ? (dir > 0 ? 0 : list.length - 1) : (current + dir + list.length) % list.length;
   if (list[next].id === s.controlledId) return false;
   setControl(s, list[next].id);
+  s.telemetry.switches++;
   return true;
 }
 
@@ -333,10 +373,11 @@ function controlEfficiency(s: BattleState, u: Unit): number {
 // attacks
 
 function performAttack(s: BattleState, u: Unit, aimX: number, aimY: number): void {
-  if (!u.alive || u.attackTimer > 0 || u.channel || u.dash) return;
+  if (!u.alive || u.attackTimer > 0 || u.channel || u.dash || u.frozen) return;
   const card = getCard(u.cardId);
   u.attackTimer = u.stats.attackCooldown / attackSpeedMultiplier(u);
   u.swing = 0.2;
+  if (u.controlled) s.telemetry.playerAttacks++;
 
   if (u.stats.attackType === 'projectile') {
     const dx = aimX - u.x;
@@ -528,6 +569,48 @@ function resolveCollisions(s: BattleState): void {
     }
     u.x = clamp(u.x, u.stats.radius, s.arena.w - u.stats.radius);
     u.y = clamp(u.y, u.stats.radius, s.arena.h - u.stats.radius);
+  }
+}
+
+/**
+ * Runs after collision resolution, which is the only place we can see whether a
+ * unit's steering actually moved it. A unit that wants to move but is going
+ * nowhere is wedged — against terrain, a core, or a crowd — so we commit it to a
+ * detour rather than let it vibrate against the obstruction.
+ */
+function updateSteeringState(s: BattleState, dt: number): void {
+  for (const u of s.units) {
+    if (!u.alive) continue;
+    u.avoidTimer = Math.max(0, u.avoidTimer - dt);
+    u.nudgeTimer = Math.max(0, u.nudgeTimer - dt);
+    u.stuckCooldown = Math.max(0, u.stuckCooldown - dt);
+
+    // Sprite facing flips only past a dead zone, so aiming near vertical is stable.
+    const cf = Math.cos(u.facing);
+    if (cf < -0.1) u.faceLeft = true;
+    else if (cf > 0.1) u.faceLeft = false;
+
+    u.progressTimer -= dt;
+    if (u.progressTimer > 0) continue;
+
+    const travelled = dist(u.x, u.y, u.progressX, u.progressY);
+    // speedMultiplier is 0 while rooted, which makes `expected` 0 and skips the check.
+    const expected = u.stats.speed * speedMultiplier(u) * PROGRESS_WINDOW * PROGRESS_RATIO;
+    const trying = Math.hypot(u.moveX, u.moveY) > 0.1 && !u.dash && !u.channel && !u.controlled;
+    if (trying && travelled < expected && u.stuckCooldown <= 0) {
+      // Try the other way round whatever we are stuck on...
+      u.avoidSide = u.avoidSide === 0 ? (s.rng.next() < 0.5 ? -1 : 1) : -u.avoidSide;
+      u.avoidTimer = DETOUR_TIME;
+      // ...and sidestep perpendicular to the blocked heading for a moment.
+      const len = Math.hypot(u.moveX, u.moveY) || 1;
+      u.nudgeX = (-u.moveY / len) * u.avoidSide;
+      u.nudgeY = (u.moveX / len) * u.avoidSide;
+      u.nudgeTimer = 0.8;
+      u.stuckCooldown = 1.6;
+    }
+    u.progressX = u.x;
+    u.progressY = u.y;
+    u.progressTimer = PROGRESS_WINDOW;
   }
 }
 
@@ -767,6 +850,7 @@ export function stepBattle(s: BattleState, dt: number, frame: ControlFrame): voi
   }
 
   resolveCollisions(s);
+  updateSteeringState(s, dt);
   updateProjectiles(s, dt);
   updateCores(s, dt);
   updateFx(s, dt);

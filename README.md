@@ -12,6 +12,21 @@ npm install
 npm run dev
 ```
 
+## First launch
+
+A brand-new save owns nothing. Instead of the menu you get:
+
+1. **Recruit's Satchel** — a fixed starter pack, torn open and revealed one card at a time,
+   ordered so it builds to the Stone Golem. Those six cards *are* your first deck; it's built
+   for you.
+2. **The sparring grounds** — a coached training battle against Drillmaster Vex. Three of his
+   recruits stand frozen while an on-screen coach walks you through deploying, moving,
+   attacking, using an ability, deploying a second troop, and switching between them. Once the
+   drill is done the recruits unfreeze, Vex starts deploying, and you finish him off.
+
+Both steps are skippable, and the training battle ends the intro whether you win or lose — you
+can't get stuck in it. Wiping your save in Settings replays the whole thing.
+
 ## Controls
 
 | Input | Action |
@@ -84,7 +99,7 @@ src/
   core/       math, seeded RNG, DOM helpers, synthesised WebAudio SFX
   data/       card definitions, rarity tables, opponents
   art/        vector shape helpers + one draw function per creature
-  meta/       save store, pack opening, collection/deck logic
+  meta/       save store, pack opening, collection/deck logic, tutorial steps
   battle/     simulation — types, combat, abilities, unit AI, commander AI, input
   render/     camera + canvas renderer (no DOM in the hot path)
   ui/         router, shared components, one module per screen
@@ -106,6 +121,9 @@ exactly that.
 - **Difficulty** — `src/data/opponents.ts`: each opponent's deck, core HP, `skill` (a multiplier
   on both HP and damage), and `aggression` (how much energy they bank before spending).
 - **Pack odds and levelling** — `src/data/rarity.ts` and `src/meta/packs.ts`.
+- **The intro** — `src/meta/tutorial.ts` holds the step list (text, key caps, and the condition
+  that completes each one); `src/ui/screens/intro.ts` is the starter pack; `TUTORIAL_OPPONENT`
+  in `src/data/opponents.ts` is Vex.
 - **Camera framing** — `TARGET_VIEW_W` in `src/render/camera.ts`.
 
 Adding a card means: a definition in `cards.ts`, a draw function in `art/creatures.ts` keyed by
@@ -115,12 +133,17 @@ know about it.
 ## Balance notes
 
 The ladder was tuned by fast-forwarding whole matches headlessly against a scripted player.
-Stages 1–3 land where you'd want them (stage 1 is a comfortable win; stage 3 came down to
-81 core HP with seconds left). **Stage 5 is deliberately a wall** and a scripted player can't
-beat it — a human who switches troops, spreads deployments away from Pyromancer splash, and
-defends their own core will do far better, but it's the part of the curve most likely to need a
-pass once you've actually played it. `skill`, `energyRate`, `coreHp`, and `aggression` in
-`src/data/opponents.ts` are the knobs.
+Stage 1 falls comfortably; stage 3 ends with the enemy core destroyed around t=95.
+**Stage 5 is deliberately a wall** and a scripted player can't beat it — a human who switches
+troops, spreads deployments away from Pyromancer splash, and defends their own core will do far
+better, but it's the part of the curve most likely to need a pass once you've actually played
+it. `skill`, `energyRate`, `coreHp`, and `aggression` in `src/data/opponents.ts` are the knobs.
+
+Worth knowing: fixing the terrain-steering bug (units used to grind against rocks instead of
+walking round them) sped **both** sides up noticeably, since offense on both sides had been
+suppressed. Stage 1 went from t=85 to t=38 and stage 3 from a timeout win to a core kill, while
+stage 5's stronger units now close much faster too. If the curve feels off, that change is the
+most likely reason.
 
 One judgement call worth flagging: idle troops deal **85%** damage by default rather than the
 75% I first used. A 25% tax on your entire army while the opponent fights at full strength made

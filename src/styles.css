@@ -1640,6 +1640,228 @@ h3 {
   transform: translateY(-8px);
 }
 
+/* --------------------------------------------------------------- intro */
+
+.intro {
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.intro__stage {
+  width: min(1000px, 92vw);
+  display: flex;
+  justify-content: center;
+}
+
+.intro__welcome {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  animation: screenIn 500ms ease both;
+}
+
+.intro__art {
+  width: 210px;
+  height: 210px;
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 14px 30px rgba(255, 194, 71, 0.25));
+  animation: float 5s ease-in-out infinite;
+}
+
+.intro__title {
+  font-size: 52px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  background: linear-gradient(100deg, #fff 10%, var(--gold) 60%, #ff8a3d 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.intro__lede {
+  max-width: 54ch;
+  font-size: 17px;
+  margin: 0;
+}
+
+.intro__sub {
+  max-width: 54ch;
+  color: var(--muted);
+  margin: 0 0 10px;
+}
+
+.intro__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn--big {
+  font-size: 17px;
+  padding: 14px 30px;
+}
+
+.intro__open {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+}
+
+.intro__pack {
+  appearance: none;
+  width: 150px;
+  height: 205px;
+  border-radius: 16px;
+  border: 2px solid rgba(255, 194, 71, 0.6);
+  background: linear-gradient(150deg, #4a3a1f, #241a2e 70%);
+  box-shadow: 0 0 40px rgba(255, 194, 71, 0.28);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  animation: float 3.6s ease-in-out infinite;
+  transition: transform 320ms cubic-bezier(0.3, 1.4, 0.5, 1), opacity 320ms ease;
+}
+
+.intro__pack:hover {
+  transform: scale(1.05);
+}
+
+.intro__pack.is-open {
+  transform: scale(1.5) rotate(8deg);
+  opacity: 0;
+  animation: none;
+}
+
+.intro__packseal {
+  font-size: 52px;
+  color: var(--gold);
+  text-shadow: 0 0 26px rgba(255, 194, 71, 0.8);
+}
+
+/* --------------------------------------------------------------- tutorial coach */
+
+.coach {
+  position: absolute;
+  top: 74px;
+  left: 16px;
+  width: 292px;
+  opacity: 0;
+  transform: translateX(-12px);
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.coach.is-on {
+  opacity: 1;
+  transform: none;
+}
+
+.coach__card {
+  pointer-events: auto;
+  background: linear-gradient(180deg, rgba(30, 23, 46, 0.96), rgba(20, 15, 32, 0.96));
+  border: 1px solid rgba(255, 194, 71, 0.34);
+  border-left: 4px solid var(--gold);
+  border-radius: 12px;
+  padding: 13px 15px 12px;
+  box-shadow: var(--shadow);
+  animation: screenIn 260ms ease both;
+}
+
+.coach.is-done .coach__card {
+  border-color: rgba(102, 224, 138, 0.6);
+  border-left-color: var(--green);
+}
+
+.coach__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.coach__count {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.coach__tick {
+  color: var(--green);
+  font-size: 17px;
+  font-weight: 900;
+}
+
+.coach__title {
+  font-size: 16px;
+  margin: 4px 0 4px;
+}
+
+.coach__text {
+  margin: 0;
+  font-size: 12.5px;
+  color: #cfc7e0;
+  line-height: 1.45;
+}
+
+.coach__keys {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 9px;
+}
+
+.coach__keys kbd {
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+}
+
+.coach__skip {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 8px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.coach__skip:hover {
+  color: var(--text);
+}
+
+.hud__timer.is-training {
+  font-size: 15px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.results__recap {
+  text-align: left;
+  margin: 6px 0 2px;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
 /* --------------------------------------------------------------- overlays */
 
 .overlay {

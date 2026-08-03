@@ -18,6 +18,25 @@ export interface Opponent {
   accent: string;
 }
 
+/**
+ * The training partner. Not part of the ladder — reachable only from the intro,
+ * with a soft core so the drill ends on a win.
+ */
+export const TUTORIAL_OPPONENT: Opponent = {
+  id: 'vex',
+  name: 'Drillmaster Vex',
+  title: 'Sparring Grounds',
+  blurb: 'Patient, underpowered, and here to be hit.',
+  deck: ['goblin', 'goblin', 'kobold', 'goblin', 'firebeetle', 'goblin'],
+  coreHp: 900,
+  energyRate: 0.5,
+  skill: 0.55,
+  aggression: 0.3,
+  reward: 250,
+  repeatReward: 0,
+  accent: '#8fce6a',
+};
+
 export const OPPONENTS: readonly Opponent[] = [
   {
     id: 'grubfang',

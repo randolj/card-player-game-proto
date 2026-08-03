@@ -8,6 +8,7 @@ import {
   handOf,
   nextCard,
   setControl,
+  spawnUnit,
   stepBattle,
   switchControl,
   type ControlFrame,
@@ -18,8 +19,9 @@ import { sfx } from '../../core/audio';
 import { clear, h } from '../../core/dom';
 import { clamp, formatTime } from '../../core/math';
 import { getCard } from '../../data/cards';
-import { opponentAt } from '../../data/opponents';
+import { opponentAt, TUTORIAL_OPPONENT } from '../../data/opponents';
 import { store, type InactiveMode } from '../../meta/store';
+import { Tutorial, TUTORIAL_STEPS } from '../../meta/tutorial';
 import { Camera } from '../../render/camera';
 import { drawMinimap, render } from '../../render/renderer';
 import { navigate, type Screen } from '../index';
@@ -27,6 +29,7 @@ import { navigate, type Screen } from '../index';
 const PHYSICS_STEP = 1 / 60;
 /** Most portraits the squad bar will show before collapsing into a "+N" chip. */
 const SQUAD_LIMIT = 8;
+const TUTORIAL_TOTAL = TUTORIAL_STEPS.length;
 const MODE_LABELS: Record<InactiveMode, string> = {
   ai: 'Fight on',
   guard: 'Hold ground',
@@ -34,12 +37,22 @@ const MODE_LABELS: Record<InactiveMode, string> = {
 };
 
 export interface BattleParams {
-  opponentIndex: number;
+  opponentIndex?: number;
+  /** Runs the coached training battle against Drillmaster Vex instead of the ladder. */
+  tutorial?: boolean;
 }
 
+/** Where the frozen recruits stand during the drill — just past the halfway line. */
+const DUMMY_SPOTS: Array<[number, number]> = [
+  [930, 400],
+  [975, 500],
+  [930, 600],
+];
+
 export function createBattleScreen(params: BattleParams): Screen {
-  const opponentIndex = params.opponentIndex ?? 0;
-  const opponent = opponentAt(opponentIndex);
+  const isTutorial = params.tutorial === true;
+  const opponentIndex = isTutorial ? -1 : (params.opponentIndex ?? 0);
+  const opponent = isTutorial ? TUTORIAL_OPPONENT : opponentAt(opponentIndex);
 
   const levels: Record<string, number> = {};
   for (const id of store.deck()) levels[id] = store.level(id);
@@ -49,13 +62,26 @@ export function createBattleScreen(params: BattleParams): Screen {
     playerLevels: levels,
     opponent,
     opponentIndex,
+    // The drill needs no clock, a predictable hand, and a trainer who waits.
+    duration: isTutorial ? 60 * 60 : undefined,
+    orderedHand: isTutorial,
+    holdEnemyCommander: isTutorial,
     settings: {
       inactiveMode: store.state.settings.inactiveMode,
       inactiveEfficiency: store.state.settings.inactiveEfficiency,
       damageNumbers: store.state.settings.damageNumbers,
-      autoControlOnDeploy: store.state.settings.autoControlOnDeploy,
+      // Forced on for training, otherwise "you are the troop now" makes no sense.
+      autoControlOnDeploy: isTutorial ? true : store.state.settings.autoControlOnDeploy,
     },
   });
+
+  const tutorial = isTutorial ? new Tutorial(state) : null;
+  if (isTutorial) {
+    for (const [x, y] of DUMMY_SPOTS) {
+      const dummy = spawnUnit(state, 1, 'goblin', 1, x, y);
+      dummy.frozen = true;
+    }
+  }
 
   // --- DOM ------------------------------------------------------------------
 
@@ -81,6 +107,7 @@ export function createBattleScreen(params: BattleParams): Screen {
   const abilityEl = h('div', { class: 'hud__ability' });
 
   const pauseEl = h('div', { class: 'overlay is-hidden' });
+  const coachEl = h('div', { class: 'coach' });
 
   const el = h(
     'div',
@@ -97,6 +124,7 @@ export function createBattleScreen(params: BattleParams): Screen {
         h('div', { class: 'hud__core hud__core--foe' }, h('span', { text: opponent.name }), h('div', { class: 'hud__coretrack' }, coreFoe), coreFoeTxt),
       ),
       bannerEl,
+      isTutorial ? coachEl : null,
       h('div', { class: 'hud__left' }, minimap, squadEl),
       h(
         'div',
@@ -270,10 +298,59 @@ export function createBattleScreen(params: BattleParams): Screen {
     }
   }
 
+  function renderCoach(): void {
+    if (!tutorial) return;
+    clear(coachEl);
+    if (tutorial.finished || !tutorial.step) {
+      coachEl.classList.remove('is-on');
+      return;
+    }
+    const step = tutorial.step;
+    const ctx = tutorial.ctx;
+    const done = tutorial.celebrating;
+    coachEl.classList.add('is-on');
+    coachEl.classList.toggle('is-done', done);
+    coachEl.appendChild(
+      h(
+        'div',
+        { class: 'coach__card' },
+        h(
+          'div',
+          { class: 'coach__head' },
+          h('span', { class: 'coach__count', text: `Step ${tutorial.index + 1} of ${TUTORIAL_TOTAL}` }),
+          h('span', { class: 'coach__tick', text: done ? '✔' : '' }),
+        ),
+        h('h3', { class: 'coach__title', text: done ? 'Nice.' : step.title }),
+        h('p', { class: 'coach__text', text: done ? '' : step.text(ctx) }),
+        step.keys && !done
+          ? h('div', { class: 'coach__keys' }, ...step.keys.map((k) => h('kbd', { text: k })))
+          : null,
+        h('button', {
+          class: 'coach__skip',
+          text: 'Skip training',
+          attrs: { tabindex: '-1' },
+          on: {
+            click: (e: MouseEvent) => {
+              (e.currentTarget as HTMLElement).blur();
+              sfx('click');
+              tutorial.skipToFight();
+              renderCoach();
+            },
+          },
+        }),
+      ),
+    );
+  }
+
   function renderHud(): void {
     const c = state.commanders[0];
-    timerEl.textContent = state.phase === 'countdown' ? '—' : formatTime(state.duration - state.time);
-    timerEl.classList.toggle('is-urgent', state.duration - state.time < 30 && state.phase === 'playing');
+    if (isTutorial) {
+      timerEl.textContent = 'Training';
+      timerEl.classList.add('is-training');
+    } else {
+      timerEl.textContent = state.phase === 'countdown' ? '—' : formatTime(state.duration - state.time);
+      timerEl.classList.toggle('is-urgent', state.duration - state.time < 30 && state.phase === 'playing');
+    }
 
     const f0 = clamp(state.cores[0].hp / state.cores[0].maxHp, 0, 1);
     const f1 = clamp(state.cores[1].hp / state.cores[1].maxHp, 0, 1);
@@ -351,7 +428,13 @@ export function createBattleScreen(params: BattleParams): Screen {
           'div',
           { class: 'overlay__actions' },
           h('button', { class: 'btn btn--primary', text: 'Resume', on: { click: () => togglePause(false) } }),
-          h('button', { class: 'btn btn--ghost', text: 'Forfeit', on: { click: () => navigate('select') } }),
+          isTutorial
+            ? h('button', {
+                class: 'btn btn--ghost',
+                text: 'Restart drill',
+                on: { click: () => navigate('battle', { tutorial: true }) },
+              })
+            : h('button', { class: 'btn btn--ghost', text: 'Forfeit', on: { click: () => navigate('select') } }),
         ),
       ),
     );
@@ -432,6 +515,26 @@ export function createBattleScreen(params: BattleParams): Screen {
   function finish(): void {
     const winner = state.result?.winner ?? null;
     const reason = state.result?.reason ?? 'time';
+
+    if (isTutorial) {
+      // Training always concludes the intro, win or lose — nobody should be
+      // trapped in the tutorial by a bad round.
+      store.completeIntro(TUTORIAL_OPPONENT.reward);
+      navigate('results', {
+        winner,
+        opponentIndex: -1,
+        reward: TUTORIAL_OPPONENT.reward,
+        firstClear: false,
+        reason,
+        tutorial: true,
+        cores: [
+          clamp(state.cores[0].hp / state.cores[0].maxHp, 0, 1),
+          clamp(state.cores[1].hp / state.cores[1].maxHp, 0, 1),
+        ],
+      });
+      return;
+    }
+
     const firstClear = winner === 0 && store.state.cleared < opponentIndex;
     const reward =
       winner === 0
@@ -471,8 +574,10 @@ export function createBattleScreen(params: BattleParams): Screen {
 
     handleDiscreteInput();
 
+    let moving = false;
     if (!paused) {
       const move = input.moveVector();
+      moving = move.x !== 0 || move.y !== 0;
       const world = cam.screenToWorld(input.mouseX, input.mouseY);
       let ability = input.takePress('Space') || (input.rightClicked && armed === null);
       const frame: ControlFrame = {
@@ -497,6 +602,10 @@ export function createBattleScreen(params: BattleParams): Screen {
 
       if (!store.state.settings.screenShake) state.shake = 0;
       drainEvents();
+      if (tutorial && tutorial.update(dt, moving)) {
+        if (tutorial.celebrating) sfx('reveal');
+        renderCoach();
+      }
     }
     input.endFrame();
 
@@ -512,6 +621,7 @@ export function createBattleScreen(params: BattleParams): Screen {
       armedCard: armedId ?? null,
       cursor,
       canPlace: !!(armedId && cursor && canDeployAt(state, 0, cursor.x, cursor.y, getCard(armedId).stats.radius)),
+      highlightZone: !!tutorial?.wantsZoneHighlight,
       now: now / 1000,
       paused,
     });
@@ -553,6 +663,12 @@ export function createBattleScreen(params: BattleParams): Screen {
     // Dev handle for driving the simulation from the console without the render loop.
     (window as any).__battle = {
       state,
+      tutorial,
+      /** Advances the coached drill alongside `sim`, mirroring what the loop does. */
+      coach: (dt: number, moving: boolean) => {
+        if (tutorial?.update(dt, moving)) renderCoach();
+        return tutorial ? { step: tutorial.step?.id ?? 'done', index: tutorial.index, finished: tutorial.finished } : null;
+      },
       deploy: (i: number, x: number, y: number) => deployCard(state, 0, i, x, y),
       switchTo: (dir: 1 | -1) => switchControl(state, dir),
       /** Advance `seconds` of simulation at a fixed step. */
@@ -579,6 +695,7 @@ export function createBattleScreen(params: BattleParams): Screen {
     };
   }
 
+  renderCoach();
   input.attach(canvas);
   requestAnimationFrame(() => {
     resize();

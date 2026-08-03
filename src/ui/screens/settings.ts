@@ -162,7 +162,8 @@ export function createSettingsScreen(): Screen {
             click: () => {
               if (confirm('Wipe your collection, coins, and progress? This cannot be undone.')) {
                 store.reset();
-                navigate('home');
+                // A wiped save owns nothing, so start over from the intro.
+                navigate('intro');
               }
             },
           },

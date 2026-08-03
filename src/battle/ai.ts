@@ -2,7 +2,7 @@ import { clamp, dist } from '../core/math';
 import { getCard } from '../data/cards';
 import { aiWantsAbility } from './abilities';
 import { coreOf, enemyCoreOf, gap, gapToCore, nearestEnemyUnit, unitById } from './combat';
-import { HAND_SIZE, type BattleState, type Commander, type Unit } from './types';
+import { HAND_SIZE, type BattleState, type Commander, type Obstacle, type Unit } from './types';
 
 export interface UnitIntent {
   moveX: number;
@@ -22,42 +22,136 @@ function behaviourFor(s: BattleState, u: Unit): 'ai' | 'guard' | 'statue' {
   return s.settings.inactiveMode;
 }
 
-/**
- * Nudges a movement direction around a blocking rock. Ground units only —
- * flyers pass straight over terrain.
- */
-function avoidObstacles(s: BattleState, u: Unit, dx: number, dy: number): [number, number] {
-  if (u.stats.flying) return [dx, dy];
-  const look = u.stats.radius + 34;
-  const ax = u.x + dx * look;
-  const ay = u.y + dy * look;
-  for (const o of s.obstacles) {
-    const pad = u.stats.radius * 0.7;
-    if (ax < o.x - pad || ax > o.x + o.w + pad || ay < o.y - pad || ay > o.y + o.h + pad) continue;
-    // Slide along whichever axis of the rock we are closer to escaping.
-    const cx = o.x + o.w / 2;
-    const cy = o.y + o.h / 2;
-    const nx = u.x - cx;
-    const ny = u.y - cy;
-    const side = Math.abs(nx) / (o.w / 2) > Math.abs(ny) / (o.h / 2);
-    if (side) {
-      const sign = Math.sign(ny) || 1;
-      return normalize(dx * 0.35, dy * 0.35 + sign);
-    }
-    const sign = Math.sign(nx) || 1;
-    return normalize(dx * 0.35 + sign, dy * 0.35);
-  }
-  return [dx, dy];
-}
+/** How long a unit commits to one way around a rock before reconsidering. */
+export const AVOID_HOLD = 0.9;
+/** How long an unstick detour runs once a unit is detected as jammed. */
+export const DETOUR_TIME = 1.4;
 
 function normalize(x: number, y: number): [number, number] {
   const l = Math.hypot(x, y);
   return l < 1e-4 ? [0, 0] : [x / l, y / l];
 }
 
+/** How far ahead a unit plans its path around terrain. */
+const LOOK_AHEAD = 150;
+
+/**
+ * Segment-vs-AABB test (slab method). Only reports a hit when the unit's actual
+ * path passes through the rock — a rock merely *near* the unit is not a reason
+ * to steer, which is what made units swerve around obstacles they would have
+ * walked cleanly past.
+ */
+function segmentHitsBox(
+  px: number,
+  py: number,
+  dx: number,
+  dy: number,
+  maxT: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): boolean {
+  let tMin = 0;
+  let tMax = maxT;
+  if (Math.abs(dx) < 1e-6) {
+    if (px < x0 || px > x1) return false;
+  } else {
+    let ta = (x0 - px) / dx;
+    let tb = (x1 - px) / dx;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    tMin = Math.max(tMin, ta);
+    tMax = Math.min(tMax, tb);
+    if (tMin > tMax) return false;
+  }
+  if (Math.abs(dy) < 1e-6) {
+    if (py < y0 || py > y1) return false;
+  } else {
+    let ta = (y0 - py) / dy;
+    let tb = (y1 - py) / dy;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    tMin = Math.max(tMin, ta);
+    tMax = Math.min(tMax, tb);
+    if (tMin > tMax) return false;
+  }
+  return tMax >= 0 && tMin <= maxT;
+}
+
+function rockOnPath(s: BattleState, u: Unit, dx: number, dy: number): Obstacle | null {
+  const m = u.stats.radius + 8;
+  for (const o of s.obstacles) {
+    if (segmentHitsBox(u.x, u.y, dx, dy, LOOK_AHEAD, o.x - m, o.y - m, o.x + o.w + m, o.y + o.h + m)) {
+      return o;
+    }
+  }
+  return null;
+}
+
+/**
+ * Aims at the corner of the rock that gets us past it with the least deviation,
+ * and commits to that side. Steering at a fixed corner is stable and
+ * self-terminating: once the unit rounds it, the path is clear and it resumes.
+ */
+function roundCorner(u: Unit, o: Obstacle, dx: number, dy: number): [number, number] {
+  const m = u.stats.radius + 12;
+  const corners: Array<[number, number]> = [
+    [o.x - m, o.y - m],
+    [o.x + o.w + m, o.y - m],
+    [o.x + o.w + m, o.y + o.h + m],
+    [o.x - m, o.y + o.h + m],
+  ];
+  // Lateral offset of each corner relative to the straight-line path.
+  const px = -dy;
+  const py = dx;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minC = corners[0];
+  let maxC = corners[0];
+  for (const c of corners) {
+    const lat = (c[0] - u.x) * px + (c[1] - u.y) * py;
+    if (lat < minLat) {
+      minLat = lat;
+      minC = c;
+    }
+    if (lat > maxLat) {
+      maxLat = lat;
+      maxC = c;
+    }
+  }
+
+  if (u.avoidTimer <= 0 || u.avoidSide === 0) {
+    u.avoidSide = Math.abs(minLat) <= Math.abs(maxLat) ? -1 : 1;
+  }
+  // Refresh the hold every frame we remain blocked, so the choice cannot flip
+  // halfway around the rock.
+  u.avoidTimer = AVOID_HOLD;
+
+  const c = u.avoidSide < 0 ? minC : maxC;
+  // Bias toward the goal so rounding a corner can never turn into a reversal.
+  return normalize((c[0] - u.x) * 0.8 + dx * 40, (c[1] - u.y) * 0.8 + dy * 40);
+}
+
+/** Steers a ground unit around terrain, and applies any active unstick sidestep. */
+function steerAround(s: BattleState, u: Unit, dx: number, dy: number): [number, number] {
+  let ox = dx;
+  let oy = dy;
+  if (!u.stats.flying) {
+    const rock = rockOnPath(s, u, dx, dy);
+    if (rock) [ox, oy] = roundCorner(u, rock, dx, dy);
+    else if (u.avoidTimer <= 0) u.avoidSide = 0;
+  }
+  if (u.nudgeTimer > 0) {
+    // The goal still leads; the sidestep only peels us off what we were grinding.
+    return normalize(ox + u.nudgeX * 0.6, oy + u.nudgeY * 0.6);
+  }
+  return [ox, oy];
+}
+
 export function unitAiIntent(s: BattleState, u: Unit): UnitIntent {
   const mode = behaviourFor(s, u);
-  if (mode === 'statue') return { ...IDLE, aimX: u.x + Math.cos(u.facing), aimY: u.y + Math.sin(u.facing) };
+  if (u.frozen || mode === 'statue') {
+    return { ...IDLE, aimX: u.x + Math.cos(u.facing), aimY: u.y + Math.sin(u.facing) };
+  }
 
   // --- pick a target ---
   if (u.retargetTimer <= 0) {
@@ -106,7 +200,7 @@ export function unitAiIntent(s: BattleState, u: Unit): UnitIntent {
 
   if (!inRange) {
     let [dx, dy] = normalize(tx - u.x, ty - u.y);
-    [dx, dy] = avoidObstacles(s, u, dx, dy);
+    [dx, dy] = steerAround(s, u, dx, dy);
     intent.moveX = dx;
     intent.moveY = dy;
   } else if (target && reach < u.stats.attackRange * 0.35 && u.stats.attackType === 'projectile') {

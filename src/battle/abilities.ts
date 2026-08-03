@@ -267,7 +267,7 @@ export const ABILITIES: Record<string, AbilityImpl> = {
 };
 
 export function abilityReady(u: Unit): boolean {
-  return u.alive && u.abilityTimer <= 0 && !u.dash && !u.channel;
+  return u.alive && u.abilityTimer <= 0 && !u.dash && !u.channel && !u.frozen;
 }
 
 /** Entry point used by both player input and unit AI. */
@@ -276,6 +276,7 @@ export function useAbility(s: BattleState, u: Unit, aimX: number, aimY: number):
   const impl = ABILITIES[getCard(u.cardId).abilityId];
   if (!impl || !impl.use(s, u, aimX, aimY)) return false;
   u.abilityTimer = u.abilityCooldown;
+  if (u.controlled) s.telemetry.playerAbilities++;
   pushEvent(s, 'ability');
   return true;
 }

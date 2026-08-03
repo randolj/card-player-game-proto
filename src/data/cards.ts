@@ -397,15 +397,16 @@ export function getAbility(card: CardDef): AbilityInfo {
   return a;
 }
 
-/** Cards granted on a fresh save — exactly enough to field a legal deck. */
+/**
+ * The intro pack. Exactly one legal deck, ordered weakest-first so the reveal
+ * builds toward the Stone Golem.
+ */
 export const STARTER_CARDS: readonly string[] = [
   'goblin',
-  'goblin',
-  'kobold',
   'kobold',
   'firebeetle',
-  'direwolf',
   'frostsprite',
+  'direwolf',
   'golem',
 ];
 
